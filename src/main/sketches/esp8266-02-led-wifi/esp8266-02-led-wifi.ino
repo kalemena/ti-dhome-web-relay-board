@@ -1,4 +1,5 @@
-#include <ESP8266WiFi.h>
+#include <WiFi.h>
+#include <WebServer.h>
 
 const char* ssid = "<ssid>";
 const char* password = "<password>";
@@ -27,6 +28,8 @@ void setup() {
   }
   Serial.println("");
   Serial.println("WiFi connected");
+  Serial.println("IP address: ");
+  Serial.println(WiFi.localIP());
 
   // Start the server
   server.begin();
