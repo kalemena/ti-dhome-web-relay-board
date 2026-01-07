@@ -24,6 +24,7 @@ WebSocketsServer webSocket = WebSocketsServer(81);
 
 // System
 String chipId;
+bool mdnsReady = false;
 esp_chip_info_t chip_info;
 unsigned long epochTime; 
 
@@ -99,13 +100,13 @@ void setup() {
   delay(100);
 
   // ===== File System
+  // Keep booting on failure: relays, REST API and WebSocket work without the web UI files
   if(!LittleFS.begin(false)){
-    LOGE("LittleFS Mount Failed");
-    return;
+    LOGE("LittleFS Mount Failed - web UI files unavailable");
   } else {
     LOGI("LittleFS Mount OK");
+    listDir(LittleFS, "/", 3);
   }
-  listDir(LittleFS, "/", 3);
 
   delay(100);
 
@@ -171,12 +172,14 @@ void setup() {
   server.onNotFound(controller_handleNotFound); 
 
   // ===== mDNS
+  // On failure, keep going: loop() retries mDNS while servers are already listening
   if(!MDNS.begin(host)) {
-     LOGE("Error starting mDNS");
-     return;
+     LOGE("Error starting mDNS, will retry");
+  } else {
+    // Add service to mDNS
+    MDNS.addService("http", "tcp", 80);
+    mdnsReady = true;
   }
-  // Add service to mDNS
-  MDNS.addService("http", "tcp", 80);
 
   // ===== Listen
   webSocket.begin();
@@ -201,7 +204,6 @@ void loop(){
   }
 
   if (WiFi.status() == WL_CONNECTED) {
-    static bool mdnsReady = false;
     if (!mdnsReady && MDNS.begin(host)) {
       MDNS.addService("http", "tcp", 80);
       mdnsReady = true;
@@ -257,6 +259,21 @@ void listDir(fs::FS &fs, const char * dirname, uint8_t levels){
         }
         file = root.openNextFile();
     }
+}
+
+/**
+ * Parses a relay id: only plain digits in range 0..ARRAYSIZE-1 are accepted.
+ * (String::toInt() returns 0 on garbage, which would silently target relay 0.)
+ */
+bool parseRelayId(const String &s, int &relayNb) {
+  if (s.length() == 0 || s.length() > 2) return false;
+  for (unsigned int i = 0; i < s.length(); i++) {
+    if (!isDigit(s[i])) return false;
+  }
+  int value = s.toInt();
+  if (value < 0 || value >= ARRAYSIZE) return false;
+  relayNb = value;
+  return true;
 }
 
 String getContentType(String filename){
@@ -324,7 +341,11 @@ void operation_relay_set_internal(int value) {
  * Set Relay state to specified value 0, 1 or -1 for switch
  */
 int operation_relay_set(int relayNb, int relayStateWanted) {
-  // int relayStateWanted = -1;
+  if (relayNb < 0 || relayNb >= ARRAYSIZE) {
+    LOGW("Relay id %d out of range", relayNb);
+    return -1;
+  }
+
   int thisRelayState = (relayState >> relayNb) & 1;
   int relayStateResponse = thisRelayState;
   
@@ -332,13 +353,13 @@ int operation_relay_set(int relayNb, int relayStateWanted) {
 
   // switch on
   if(thisRelayState == 0 && relayStateWanted != 0) {
-    relayState |= (1 << relayNb);
+    relayState |= (1u << relayNb);
     relayStateResponse = 1;
   }
 
   // switch off
   if(thisRelayState == 1 && relayStateWanted != 1) {
-    relayState &= ~(1 << relayNb);
+    relayState &= ~(1u << relayNb);
     relayStateResponse = 0;
   }
   
@@ -477,7 +498,9 @@ void controller_test() {
 }
 
 void controller_relay_set() {
-  if(!server.hasArg("id")) {
+  int relayNb;
+  if(!server.hasArg("id") || !parseRelayId(server.arg("id"), relayNb)) {
+    server.send(400, "application/json", "{\"error\": \"id must be an integer between 0 and " + String(ARRAYSIZE - 1) + "\"}");
     return;
   }
 
@@ -485,8 +508,7 @@ void controller_relay_set() {
   if(server.hasArg("state")) {
     relayWantedState = server.arg("state").toInt();
   }
-    
-  int relayNb = server.arg("id").toInt();
+
   int relayState = operation_relay_set(relayNb, relayWantedState);
 
   String json = "{\n";
@@ -757,10 +779,12 @@ void websocket_event(uint8_t num, WStype_t type, uint8_t * payload, size_t lengt
                   
                 } else if(payloadStr.startsWith("relays/set?")) {
                   int idxEqual = payloadStr.indexOf("=");
-                  if(idxEqual > 0 && idxEqual < payloadStr.length()) {
-                    String switchId = payloadStr.substring(11, idxEqual);
+                  int relayNb;
+                  if(idxEqual > 11 && parseRelayId(payloadStr.substring(11, idxEqual), relayNb)) {
                     String switchValue = payloadStr.substring(idxEqual+1);
-                    int relayState = operation_relay_set(switchId.toInt(),switchValue.toInt());
+                    operation_relay_set(relayNb, switchValue.toInt());
+                  } else {
+                    LOGW("Invalid relay command: %s", payloadStr.c_str());
                   }
                   
                 } else if(payloadStr.startsWith("relays/test")) {
