@@ -101,3 +101,36 @@ table tr:hover td{
 	background: -webkit-gradient(linear, left top, left bottom, from(#f2f2f2), to(#f0f0f0));
 	background: -moz-linear-gradient(top,  #f2f2f2,  #f0f0f0);
 }
+
+/* Relay grid: 8 cells in line on 2 rows, each cell shows the button image with the relay id over it */
+#tableRelays tr td:first-child{
+	text-align: center;
+	padding-left: 18px;
+}
+#tableRelays td{
+	text-align: center;
+	vertical-align: middle;
+	padding: 10px 4px;
+	width: 12.5%;
+}
+#tableRelays button.switch{
+	position: relative;
+	display: inline-block;
+	border: none;
+	background: transparent;
+	padding: 0;
+	cursor: pointer;
+}
+#tableRelays button.switch .relay-id{
+	position: absolute;
+	top: 50%;
+	left: 0;
+	width: 100%;
+	text-align: center;
+	font-family: Arial, Helvetica, sans-serif;
+	font-size: 12px;
+	font-weight: bold;
+	color: #fff;
+	text-shadow: 0 0 3px #000, 0 0 3px #000;
+	pointer-events: none;
+}
