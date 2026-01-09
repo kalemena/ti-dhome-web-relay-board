@@ -78,6 +78,115 @@
         };
       }
 
+      // ===== Power graph: mean PAPP per 15 min quarter, 16h max (64 samples)
+      var POWER_QUARTER_MS = 15 * 60 * 1000;
+      var POWER_MAX_SAMPLES = 64; // 16h / 15min
+      var powerSamples = [];    // [{t: quarterStartMs, v: meanWatts}], oldest first
+      var powerCurrent = null;  // {t: quarterStartMs, sum, count} running quarter
+
+      function powerLoad() {
+        try {
+          var saved = JSON.parse(localStorage.getItem("powerGraph"));
+          if (saved && saved.length) powerSamples = saved.slice(-POWER_MAX_SAMPLES);
+        } catch (e) {}
+      }
+
+      function powerSave() {
+        try {
+          localStorage.setItem("powerGraph", JSON.stringify(powerSamples.slice(-POWER_MAX_SAMPLES)));
+        } catch (e) {}
+      }
+
+      function powerAdd(watts) {
+        var t = Math.floor(Date.now() / POWER_QUARTER_MS) * POWER_QUARTER_MS;
+        if (!powerCurrent || powerCurrent.t !== t) {
+          // quarter changed: store its mean, rotate to the next one
+          if (powerCurrent && powerCurrent.count > 0) {
+            powerSamples.push({ t: powerCurrent.t, v: powerCurrent.sum / powerCurrent.count });
+            if (powerSamples.length > POWER_MAX_SAMPLES) {
+              powerSamples = powerSamples.slice(-POWER_MAX_SAMPLES);
+            }
+            powerSave();
+          }
+          powerCurrent = { t: t, sum: 0, count: 0 };
+        }
+        powerCurrent.sum += watts;
+        powerCurrent.count++;
+        powerDraw();
+      }
+
+      function powerNiceCeil(v) {
+        if (v <= 0) return 100;
+        var mag = Math.pow(10, Math.floor(Math.log(v) / Math.LN10));
+        var norm = v / mag;
+        if (norm <= 1) return mag;
+        if (norm <= 2) return 2 * mag;
+        if (norm <= 5) return 5 * mag;
+        return 10 * mag;
+      }
+
+      function powerDraw() {
+        var canvas = document.getElementById("powerGraph");
+        if (!canvas || !canvas.getContext) return;
+        var ctx = canvas.getContext("2d");
+        var w = canvas.width, h = canvas.height;
+        var padL = 46, padR = 6, padT = 20, padB = 16;
+        var plotW = w - padL - padR, plotH = h - padT - padB;
+
+        // series: stored quarters + running mean of the current quarter, right-aligned to "now"
+        var series = powerSamples.map(function (s) { return s.v; });
+        var currentMean = (powerCurrent && powerCurrent.count > 0) ? powerCurrent.sum / powerCurrent.count : null;
+        while (series.length < POWER_MAX_SAMPLES - 1) series.unshift(null);
+        series = series.slice(-(POWER_MAX_SAMPLES - 1)).concat([currentMean]);
+
+        var maxV = 0;
+        series.forEach(function (v) { if (v != null && v > maxV) maxV = v; });
+        var yMax = powerNiceCeil(maxV * 1.05 || 100);
+
+        ctx.clearRect(0, 0, w, h);
+
+        // grid + y labels
+        ctx.font = "10px Arial, Helvetica, sans-serif";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        for (var g = 0; g <= 4; g++) {
+          var val = yMax * g / 4;
+          var y = padT + plotH - plotH * g / 4;
+          ctx.strokeStyle = (g == 0) ? "#ccc" : "#e6e6e6";
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(w - padR, y);
+          ctx.stroke();
+          ctx.fillStyle = "#999";
+          ctx.fillText(val >= 1000 ? (val / 1000) + " kW" : Math.round(val) + " W", padL - 5, y);
+        }
+
+        // bars
+        var slot = plotW / POWER_MAX_SAMPLES;
+        for (var i = 0; i < series.length; i++) {
+          if (series[i] == null) continue;
+          var bh = plotH * series[i] / yMax;
+          ctx.fillStyle = (i == series.length - 1) ? "#f0a030" : "#4a90d9";
+          ctx.fillRect(padL + i * slot + 0.5, padT + plotH - bh, Math.max(slot - 1, 1), bh);
+        }
+
+        // labels
+        ctx.textBaseline = "alphabetic";
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#666";
+        ctx.font = "bold 10px Arial, Helvetica, sans-serif";
+        ctx.fillText("Puissance (moyenne 15 min)", padL, 13);
+        ctx.font = "10px Arial, Helvetica, sans-serif";
+        ctx.fillStyle = "#999";
+        ctx.textAlign = "left";
+        ctx.fillText("-16h", padL, h - 4);
+        ctx.textAlign = "right";
+        ctx.fillText("maintenant", w - padR, h - 4);
+      }
+
+      powerLoad();
+      powerDraw();
+
       ws_connect();
 
       setInterval(readTH, 10 * 1000);
@@ -89,6 +198,7 @@
         // }
         if(eventBody.PAPP) {
           document.getElementById("teleinfoPAPP").innerHTML = Number(eventBody.PAPP) + " W"
+          powerAdd(Number(eventBody.PAPP));
         }
         if(eventBody.HCHP) {
           document.getElementById("teleinfoHCHP").innerHTML = "HP : " + (Number(eventBody.HCHP) / 1000) + " kWh"
@@ -184,6 +294,9 @@
         </tr>
       </tbody> 
     </table>
+    <div id="powerGraphBox">
+      <canvas id="powerGraph" width="640" height="150"></canvas>
+    </div>
     <table id="tableRelays">
       <tbody>
       </tbody>
