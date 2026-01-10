@@ -11,9 +11,18 @@
       var firstTime = true;
 
       function ws_connect() {
-        ws = new WebSocket('ws://' + location.hostname + ':81', ['arduino']);
-        // ws = new WebSocket('ws://192.168.1.40:80/ws', ['arduino']);
-        // ws = new WebSocket('ws://192.168.1.55:81', ['arduino']);
+        // Server address override for testing: serve the page from anywhere and point it
+        // at a specific board, e.g. index.html?host=192.168.1.40 or ?host=192.168.1.40&port=8082
+        // The choice is kept in localStorage; clear it with localStorage.removeItem('wsHost').
+        var params = new URLSearchParams(location.search);
+        if (params.get("host")) {
+          localStorage.setItem("wsHost", params.get("host"));
+          localStorage.setItem("wsPort", params.get("port") || "81");
+        }
+        var wsHost = params.get("host") || localStorage.getItem("wsHost") || location.hostname;
+        var wsPort = params.get("port") || localStorage.getItem("wsPort") || "81";
+        console.log('WS connect: ws://' + wsHost + ':' + wsPort);
+        ws = new WebSocket('ws://' + wsHost + ':' + wsPort, ['arduino']);
 
         ws.onopen = function () {
           console.log('Connected');
