@@ -144,6 +144,50 @@ endif::[]
 % arduino-cli monitor --port ${PORT} --config baudrate=115200
 ```
 
+== Tests - Web
+
+How to test the web app (relay grid of 16 switches, power graph) while targeting a specific board address, without re-flashing the LittleFS data on every change.
+
+=== Prerequisites
+
+* A board running the `esp32-web-relay-board` sketch, on the same LAN/WiFi as the computer.
+* The board address: `http://iotrelays.local` (mDNS) or its IP (check the router / DHCP lease).
+  The WebSocket server listens on port *81* with the `arduino` sub-protocol.
+* Python 3 (for the local static server) and a browser with internet access
+  (the page loads jQuery from ajax.googleapis.com).
+
+=== Serve the app locally and target a specific board
+
+The page builds its WebSocket URL from the query string, so it can be served from
+anywhere and pointed at a chosen board:
+
+1. From the repository root, serve the data folder:
+
+   [source,shell]
+   ----
+   python3 -m http.server 8080 \
+     --directory src/main/sketches/esp32-web-relay-board/data
+   ----
+
+2. Open the page with the board address override:
+
+   [source]
+   ----
+   http://localhost:8080/index.html?host=192.168.1.101
+   ----
+
+   * `host` is required to target a specific server; `port` is optional (default `81`),
+     e.g. `?host=192.168.1.40&port=8082`.
+   * [WARNING] Do **not** use `port=80`: port 80 is the board's HTTP server (pages/API),
+     the WebSocket server listens on port **81**. A WebSocket handshake on port 80 is refused.
+   * The override is remembered in `localStorage` (`wsHost` / `wsPort`), so plain
+     reloads keep targeting the same board.
+   * To go back to "same host as the page" behaviour (e.g. when opening
+     `http://iotrelays.local` directly on the board), clear it from the browser console:
+     `localStorage.removeItem('wsHost'); localStorage.removeItem('wsPort');` then reload.
+
+3. Edit `data/index.html` / `data/style.css` and just reload the browser — no upload needed.
+
 == Links
 
 Other interesting links for more specific heater oriented board:
