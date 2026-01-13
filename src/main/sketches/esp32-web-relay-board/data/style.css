@@ -124,10 +124,10 @@ table tr:hover td{
 	height: 150px;
 }
 
-/* Relay grid: 8 cells in line on 2 rows, each cell shows the button image with the relay id over it */
+/* Relay grid: 8 cells in line on 2 rows, each cell shows the button image with the relay id below it */
 #tableRelays tr td:first-child{
 	text-align: center;
-	padding-left: 18px;
+	padding-left: 4px;
 }
 #tableRelays td{
 	text-align: center;
@@ -136,23 +136,33 @@ table tr:hover td{
 	width: 12.5%;
 }
 #tableRelays button.switch{
-	position: relative;
-	display: inline-block;
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 4px;
+	width: 100%;
 	border: none;
 	background: transparent;
 	padding: 0;
 	cursor: pointer;
 }
+#tableRelays button.switch img{
+	display: block;
+	flex: 0 0 auto;
+}
 #tableRelays button.switch .relay-id{
-	position: absolute;
-	top: 50%;
-	left: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
 	width: 100%;
-	text-align: center;
+	min-height: 2.4em;
 	font-family: Arial, Helvetica, sans-serif;
-	font-size: 12px;
+	font-size: 11px;
 	font-weight: bold;
-	color: #fff;
-	text-shadow: 0 0 3px #000, 0 0 3px #000;
+	color: #666;
+	text-align: center;
+	overflow-wrap: anywhere;
 	pointer-events: none;
 }

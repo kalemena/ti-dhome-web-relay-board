@@ -239,7 +239,7 @@
         buttonImageFile = (relay.value == 0 ? "off.svg" : "on.svg")
         return "<td>" +
             "<button class=\"switch\" id=\"switch" + relay.id + "\" onclick=\"relaySwitch(" + relay.id + ")\">" +
-              "<img id=\"switchImage" + relay.id + "\" src=\"/" + buttonImageFile + "\" height=\"40\" width=\"40\"/><br/>" +
+              "<img id=\"switchImage" + relay.id + "\" src=\"/" + buttonImageFile + "\" height=\"40\" width=\"40\"/>" +
               "<span class=\"relay-id\">" + relay.description + " (" + relay.id + ")</span>" +
             "</button>" +
           "</td>";
