@@ -124,7 +124,7 @@ table tr:hover td{
 	height: 150px;
 }
 
-/* Relay grid: 8 cells in line on 2 rows, each cell shows the button image with the relay id below it */
+/* Relay grid: control column followed by 8 relay cells per row, each showing the image with the relay id below it */
 #tableRelays tr td:first-child{
 	text-align: center;
 	padding-left: 4px;
@@ -134,6 +134,14 @@ table tr:hover td{
 	vertical-align: middle;
 	padding: 10px 4px;
 	width: 12.5%;
+}
+#tableRelays #relayControls button{
+	display: block;
+	width: 48px;
+	margin: 0 auto;
+}
+#tableRelays #relayControls button + button{
+	margin-top: 6px;
 }
 #tableRelays button.switch{
 	box-sizing: border-box;

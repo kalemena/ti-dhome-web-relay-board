@@ -61,7 +61,7 @@
           }          
           if(eventBody.relays) {
             if(firstTime == true) {
-              $("#tableRelays tbody").children().remove()
+              $("#tableRelays tbody tr").not("#relayControls").remove()
               for(relay in eventBody.relays) {
                 tableRelaysAdd(eventBody.relays[relay]);
               }
@@ -227,17 +227,17 @@
       }
 
       function tableRelaysAdd(relay) {
-        // build one row of 8 cells, then wrap to a new row
-        if($("#tableRelays tbody tr").length == 0 ||
-           $("#tableRelays tbody tr").last().children().length >= 8) {
-          $("#tableRelays tbody").append("<tr></tr>");
+        // build one row of 8 relay cells, then wrap to a new row
+        var lastRow = $("#tableRelays tbody tr").last();
+        if(lastRow.length == 0 || lastRow.children(".relay-cell").length >= 8) {
+          lastRow = $("<tr><td class=\"relay-controls-spacer\"></td></tr>").appendTo("#tableRelays tbody");
         }
-        $("#tableRelays tbody tr").last().append(relayCell(relay));
+        lastRow.append(relayCell(relay));
       }
 
       function relayCell(relay) {
         buttonImageFile = (relay.value == 0 ? "off.svg" : "on.svg")
-        return "<td>" +
+        return "<td class=\"relay-cell\">" +
             "<button class=\"switch\" id=\"switch" + relay.id + "\" onclick=\"relaySwitch(" + relay.id + ")\">" +
               "<img id=\"switchImage" + relay.id + "\" src=\"/" + buttonImageFile + "\" height=\"40\" width=\"40\"/>" +
               "<span class=\"relay-id\">" + relay.description + " (" + relay.id + ")</span>" +
@@ -276,7 +276,6 @@
     <table id="tableGlobal">
       <thead>
         <tr>
-          <th>Control</th>
           <th>Temp/Humi</th>
           <!-- <th>Power (I)</th> -->
           <th>Puissance</th>
@@ -290,7 +289,6 @@
       </thead>
       <tbody>
         <tr>
-          <td><button id="test" onclick="relayTest()">Test</button><br/><button id="reset" onclick="relayReset()">Reset</button></td>
           <td id="sensorsTH"></td>
           <!-- <td id="teleinfoIINST"></td> -->
           <td id="teleinfoPAPP"></td>
@@ -308,6 +306,12 @@
     </div>
     <table id="tableRelays">
       <tbody>
+        <tr id="relayControls">
+          <td class="relay-controls">
+            <button id="test" onclick="relayTest()">Test</button>
+            <button id="reset" onclick="relayReset()">Reset</button>
+          </td>
+        </tr>
       </tbody>
     </table>
     </br>
