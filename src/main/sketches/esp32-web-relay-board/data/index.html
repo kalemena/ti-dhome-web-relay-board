@@ -53,7 +53,7 @@
               document.getElementById("systemTime").innerHTML = theDate.toLocaleString()
             }
             if(eventBody.system.heap) {
-              document.getElementById("systemHeap").innerHTML = eventBody.system.heap
+              document.getElementById("systemHeap").innerHTML = (Number(eventBody.system.heap) / 1024).toFixed(1) + " kB"
             }
           }
           if(eventBody.sensors) {
@@ -216,7 +216,22 @@
           document.getElementById("teleinfoHCHC").innerHTML = "HC : " + (Number(eventBody.HCHC) / 1000) + " kWh"
         }
         if(eventBody.PTEC) {
-          document.getElementById("teleinfoPTEC").innerHTML = eventBody.PTEC
+          var ptec = String(eventBody.PTEC).trim();
+          var ptecEl = document.getElementById("teleinfoPTEC");
+          var ptecColors = {
+            HPJB: ["#0b2f6a", "#ffffff"],
+            HCJB: ["#8ec5ff", "#000000"],
+            HPJW: ["#4a4a4a", "#ffffff"],
+            HCJW: ["#d3d3d3", "#000000"],
+            HPJR: ["#8b0000", "#ffffff"],
+            HCJR: ["#f28b82", "#000000"]
+          };
+          if(ptecColors[ptec]) {
+            var c = ptecColors[ptec];
+            ptecEl.innerHTML = '<span style="display:inline-block;padding:4px 8px;border-radius:3px;background:' + c[0] + ';color:' + c[1] + ';">' + ptec + '</span>';
+          } else {
+            ptecEl.textContent = ptec;
+          }
         }
         // if(eventBody.ADPS) {
         //   document.getElementById("teleinfoADPS").innerHTML = eventBody.ADPS
@@ -293,7 +308,7 @@
           <!-- <td id="teleinfoIINST"></td> -->
           <td id="teleinfoPAPP"></td>
           <td><div id="teleinfoHCHP"></div><br/><div id="teleinfoHCHC"></div></td>          
-          <td id="teleinfoPTEC"></td>
+          <td id="teleinfoPTEC" style="font-weight:bold;"></td>
           <!-- <td id="teleinfoADPS"></td> -->
           <!-- <td id="teleinfoHHPHC"></td> -->
           <td id="systemTime"></td>
