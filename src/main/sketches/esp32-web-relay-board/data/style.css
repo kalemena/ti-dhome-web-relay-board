@@ -103,7 +103,7 @@ table tr:hover td{
 }
 
 /* Power graph between the global table and the relay grid */
-#powerGraphBox {
+#powerGraphBox, #energyGraphBox {
 	box-sizing: border-box;
 	width: 640px;
 	margin: 20px auto;
@@ -122,6 +122,11 @@ table tr:hover td{
 	display: block;
 	width: 100%;
 	height: 150px;
+}
+#energyGraph {
+	display: block;
+	width: 100%;
+	height: 170px;
 }
 
 /* Relay grid: control column followed by 8 relay cells per row, each showing the image with the relay id below it */

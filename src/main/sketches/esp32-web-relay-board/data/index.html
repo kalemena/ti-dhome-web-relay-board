@@ -79,10 +79,16 @@
           }
           if(eventBody.teleinfo) {
             console.log('teleinfo: ', eventBody.teleinfo);
-            //for(var teleinfoKey in eventBody.teleinfo) {
-              //console.log('teleinfo: ', teleinfoKey, ' = ', eventBody.teleinfo[teleinfoKey]);
-              updateTeleinfo(eventBody.teleinfo);
-            //}
+            updateTeleinfo(eventBody.teleinfo);
+            var energyTotals = {};
+            var hasEnergy = false;
+            ENERGY_KEYS.forEach(function(k) {
+              if(eventBody.teleinfo[k] != null) {
+                energyTotals[k] = Number(eventBody.teleinfo[k]);
+                hasEnergy = true;
+              }
+            });
+            if(hasEnergy) energyAdd(energyTotals);
           }
         };
       }
@@ -193,8 +199,152 @@
         ctx.fillText("maintenant", w - padR, h - 4);
       }
 
+      // ===== Energy graph: BBR counter deltas per 15 min quarter, 16h max (64 samples)
+      var ENERGY_QUARTER_MS = 15 * 60 * 1000;
+      var ENERGY_MAX_SAMPLES = 64;
+      var ENERGY_KEYS = ["BBRHPJB", "BBRHCJB", "BBRHPJW", "BBRHCJW", "BBRHPJR", "BBRHCJR"];
+      var ENERGY_COLORS = {
+        BBRHPJB: "#0b2f6a",
+        BBRHCJB: "#8ec5ff",
+        BBRHPJW: "#4a4a4a",
+        BBRHCJW: "#d3d3d3",
+        BBRHPJR: "#8b0000",
+        BBRHCJR: "#f28b82"
+      };
+      var energySamples = [];   // [{t, BBRHPJB:deltaWh,...}], oldest first
+      var energyCurrent = null; // {t, last:{k:v}, delta:{k:v}}
+      var energyLastTotals = null; // last seen absolute totals
+
+      function energyLoad() {
+        try {
+          var saved = JSON.parse(localStorage.getItem("energyGraph"));
+          if (saved && saved.samples) energySamples = (saved.samples || []).slice(-ENERGY_MAX_SAMPLES);
+          if (saved && saved.lastTotals) energyLastTotals = saved.lastTotals;
+          if (saved && saved.current) energyCurrent = saved.current;
+        } catch (e) {}
+      }
+
+      function energySave() {
+        try {
+          localStorage.setItem("energyGraph", JSON.stringify({
+            samples: energySamples.slice(-ENERGY_MAX_SAMPLES),
+            lastTotals: energyLastTotals,
+            current: energyCurrent
+          }));
+        } catch (e) {}
+      }
+
+      function energyAdd(totals) {
+        var t = Math.floor(Date.now() / ENERGY_QUARTER_MS) * ENERGY_QUARTER_MS;
+        if (!energyCurrent || energyCurrent.t !== t) {
+          if (energyCurrent) {
+            var completed = { t: energyCurrent.t };
+            ENERGY_KEYS.forEach(function (k) { completed[k] = energyCurrent.delta[k] || 0; });
+            energySamples.push(completed);
+            if (energySamples.length > ENERGY_MAX_SAMPLES) energySamples = energySamples.slice(-ENERGY_MAX_SAMPLES);
+          }
+          energyCurrent = { t: t, last: {}, delta: {} };
+          ENERGY_KEYS.forEach(function (k) { energyCurrent.delta[k] = 0; });
+        }
+        ENERGY_KEYS.forEach(function (k) {
+          if (totals[k] == null || isNaN(totals[k])) return;
+          var v = Number(totals[k]);
+          var prev = (energyCurrent.last[k] != null) ? energyCurrent.last[k] : (energyLastTotals ? energyLastTotals[k] : null);
+          if (prev != null && v >= prev) {
+            energyCurrent.delta[k] = (energyCurrent.delta[k] || 0) + (v - prev);
+          }
+          energyCurrent.last[k] = v;
+        });
+        energyLastTotals = Object.assign({}, energyLastTotals || {}, totals);
+        energySave();
+        energyDraw();
+      }
+
+      function energyNiceCeil(v) {
+        if (v <= 0) return 100;
+        var mag = Math.pow(10, Math.floor(Math.log(v) / Math.LN10));
+        var norm = v / mag;
+        if (norm <= 1) return mag;
+        if (norm <= 2) return 2 * mag;
+        if (norm <= 5) return 5 * mag;
+        return 10 * mag;
+      }
+
+      function energyDraw() {
+        var canvas = document.getElementById("energyGraph");
+        if (!canvas || !canvas.getContext) return;
+        var ctx = canvas.getContext("2d");
+        var w = canvas.width, h = canvas.height;
+        var padL = 52, padR = 6, padT = 20, padB = 18;
+        var plotW = w - padL - padR, plotH = h - padT - padB;
+
+        var series = energySamples.slice(- (ENERGY_MAX_SAMPLES - 1));
+        while (series.length < ENERGY_MAX_SAMPLES - 1) series.unshift(null);
+        var current = null;
+        if (energyCurrent) {
+          current = { t: energyCurrent.t };
+          ENERGY_KEYS.forEach(function (k) { current[k] = energyCurrent.delta[k] || 0; });
+        }
+        series = series.concat([current]);
+
+        var maxV = 0;
+        series.forEach(function (s) {
+          if (!s) return;
+          var sum = 0;
+          ENERGY_KEYS.forEach(function (k) { sum += Number(s[k] || 0); });
+          if (sum > maxV) maxV = sum;
+        });
+        var yMax = energyNiceCeil(maxV * 1.1 || 100);
+
+        ctx.clearRect(0, 0, w, h);
+        ctx.font = "10px Arial, Helvetica, sans-serif";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        for (var g = 0; g <= 4; g++) {
+          var val = yMax * g / 4;
+          var y = padT + plotH - plotH * g / 4;
+          ctx.strokeStyle = (g == 0) ? "#ccc" : "#e6e6e6";
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(w - padR, y);
+          ctx.stroke();
+          ctx.fillStyle = "#999";
+          ctx.fillText(val >= 1000 ? (val / 1000).toFixed(1) + " kWh" : Math.round(val) + " Wh", padL - 5, y);
+        }
+
+        var slot = plotW / ENERGY_MAX_SAMPLES;
+        for (var i = 0; i < series.length; i++) {
+          var s = series[i];
+          if (!s) continue;
+          var x = padL + i * slot + 0.5;
+          var bw = Math.max(slot - 1, 1);
+          var yOff = 0;
+          ENERGY_KEYS.forEach(function (k) {
+            var v = Number(s[k] || 0);
+            if (v <= 0) return;
+            var bh = plotH * v / yMax;
+            ctx.fillStyle = ENERGY_COLORS[k];
+            ctx.fillRect(x, padT + plotH - yOff - bh, bw, bh);
+            yOff += bh;
+          });
+        }
+
+        ctx.textBaseline = "alphabetic";
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#666";
+        ctx.font = "bold 10px Arial, Helvetica, sans-serif";
+        ctx.fillText("Energie par periode (delta 15 min)", padL, 13);
+        ctx.font = "10px Arial, Helvetica, sans-serif";
+        ctx.fillStyle = "#999";
+        ctx.fillText("-16h", padL, h - 4);
+        ctx.textAlign = "right";
+        ctx.fillText("maintenant", w - padR, h - 4);
+      }
+
       powerLoad();
       powerDraw();
+      energyLoad();
+      energyDraw();
 
       ws_connect();
 
@@ -318,6 +468,9 @@
     </table>
     <div id="powerGraphBox">
       <canvas id="powerGraph" width="640" height="150"></canvas>
+    </div>
+    <div id="energyGraphBox">
+      <canvas id="energyGraph" width="640" height="170"></canvas>
     </div>
     <table id="tableRelays">
       <tbody>
