@@ -359,12 +359,11 @@
           document.getElementById("teleinfoPAPP").innerHTML = Number(eventBody.PAPP) + " W"
           powerAdd(Number(eventBody.PAPP));
         }
-        if(eventBody.HCHP) {
-          document.getElementById("teleinfoHCHP").innerHTML = "HP : " + (Number(eventBody.HCHP) / 1000) + " kWh"
-        }
-        if(eventBody.HCHC) {
-          document.getElementById("teleinfoHCHC").innerHTML = "HC : " + (Number(eventBody.HCHC) / 1000) + " kWh"
-        }
+        ENERGY_KEYS.forEach(function(k) {
+          if(eventBody[k] != null) {
+            document.getElementById("counter" + k).innerHTML = '<span style="display:inline-block;padding:4px 8px;border-radius:3px;background:' + ENERGY_COLORS[k] + ';color:' + (ENERGY_COLORS[k] === "#8ec5ff" || ENERGY_COLORS[k] === "#d3d3d3" || ENERGY_COLORS[k] === "#f28b82" ? "#000000" : "#ffffff") + ';">' + (Number(eventBody[k]) / 1000).toFixed(1) + '</span>';
+          }
+        });
         if(eventBody.PTEC) {
           var ptec = String(eventBody.PTEC).trim();
           var ptecEl = document.getElementById("teleinfoPTEC");
@@ -444,7 +443,6 @@
           <th>Temp/Humi</th>
           <!-- <th>Power (I)</th> -->
           <th>Puissance</th>
-          <th>Compteurs</th>
           <th>Periode</th>
           <!-- <th>Alert</th> -->
           <!-- <th>Groupe Horaire</th> -->
@@ -457,7 +455,6 @@
           <td id="sensorsTH"></td>
           <!-- <td id="teleinfoIINST"></td> -->
           <td id="teleinfoPAPP"></td>
-          <td><div id="teleinfoHCHP"></div><br/><div id="teleinfoHCHC"></div></td>          
           <td id="teleinfoPTEC" style="font-weight:bold;"></td>
           <!-- <td id="teleinfoADPS"></td> -->
           <!-- <td id="teleinfoHHPHC"></td> -->
@@ -465,6 +462,28 @@
           <td id="systemHeap"></td>
         </tr>
       </tbody> 
+    </table>
+    <table id="tableCounters">
+      <thead>
+        <tr>
+          <th>BBRHPJB</th>
+          <th>BBRHCJB</th>
+          <th>BBRHPJW</th>
+          <th>BBRHCJW</th>
+          <th>BBRHPJR</th>
+          <th>BBRHCJR</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td id="counterBBRHPJB" style="background:#0b2f6a;color:#ffffff;"></td>
+          <td id="counterBBRHCJB" style="background:#8ec5ff;color:#000000;"></td>
+          <td id="counterBBRHPJW" style="background:#4a4a4a;color:#ffffff;"></td>
+          <td id="counterBBRHCJW" style="background:#d3d3d3;color:#000000;"></td>
+          <td id="counterBBRHPJR" style="background:#8b0000;color:#ffffff;"></td>
+          <td id="counterBBRHCJR" style="background:#f28b82;color:#000000;"></td>
+        </tr>
+      </tbody>
     </table>
     <div id="powerGraphBox">
       <canvas id="powerGraph" width="640" height="150"></canvas>
