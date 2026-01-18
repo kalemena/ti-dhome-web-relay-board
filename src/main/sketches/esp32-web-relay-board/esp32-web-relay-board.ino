@@ -45,6 +45,46 @@ unsigned int relayState = 0;
 HardwareSerial TeleInfo(2);  // Teleinfo Serial UART1/Serial2 pins 16,17
 TInfo          tinfo;        // Teleinfo object
 
+// ===== HISTORY (15 min quarters, 16h, RAM only)
+#define HISTORY_QUARTER_SEC (15UL * 60UL)
+#define HISTORY_MAX_SAMPLES 64
+static const char* HISTORY_ENERGY_KEYS[] = {"BBRHPJB", "BBRHCJB", "BBRHPJW", "BBRHCJW", "BBRHPJR", "BBRHCJR"};
+#define HISTORY_ENERGY_KEY_COUNT 6
+
+struct PowerSample {
+  unsigned long t;   // quarter start (epoch seconds)
+  float v;           // mean watts
+  bool used;
+};
+
+struct PowerHistory {
+  PowerSample samples[HISTORY_MAX_SAMPLES];
+  int count;
+  unsigned long currentT;
+  double currentSum;
+  uint32_t currentCount;
+  bool currentActive;
+};
+
+struct EnergySample {
+  unsigned long t;   // quarter start (epoch seconds)
+  long delta[HISTORY_ENERGY_KEY_COUNT];
+  bool used;
+};
+
+struct EnergyHistory {
+  EnergySample samples[HISTORY_MAX_SAMPLES];
+  int count;
+  unsigned long currentT;
+  long currentDelta[HISTORY_ENERGY_KEY_COUNT];
+  long lastTotals[HISTORY_ENERGY_KEY_COUNT];
+  bool hasLastTotal[HISTORY_ENERGY_KEY_COUNT];
+  bool currentActive;
+};
+
+PowerHistory powerHistory = {{}, 0, 0, 0.0, 0, false};
+EnergyHistory energyHistory = {{}, 0, 0, {0,0,0,0,0,0}, {0,0,0,0,0,0}, {false,false,false,false,false,false}, false};
+
 // ===== LOGGING
 #define LOG_NONE  0
 #define LOG_ERROR 1
@@ -166,6 +206,7 @@ void setup() {
       server.send(200, "text/html", "<html><head><meta http-equiv=\"refresh\" content=\"0; URL=/index.html\" /></head></html>");
   });
   server.on("/status", HTTP_GET, controller_status);
+  server.on("/history", HTTP_GET, controller_history);
   server.on("/test", HTTP_GET, controller_test);
   server.on("/relays/set", HTTP_GET, controller_relay_set);
   server.on("/metrics", HTTP_GET, controller_metrics);
@@ -213,6 +254,189 @@ void loop(){
   
   server.handleClient();
   webSocket.loop(); 
+}
+
+// ===== HISTORY
+
+int historyEnergyKeyIndex(const String &key) {
+  for (int i = 0; i < HISTORY_ENERGY_KEY_COUNT; i++) {
+    if (key == HISTORY_ENERGY_KEYS[i]) return i;
+  }
+  return -1;
+}
+
+unsigned long historyCurrentQuarterStart() {
+  unsigned long now = getTime();
+  if (now == 0) return 0;
+  return (now / HISTORY_QUARTER_SEC) * HISTORY_QUARTER_SEC;
+}
+
+void historyPowerEnsureQuarter(unsigned long t) {
+  if (t == 0) return;
+  if (!powerHistory.currentActive) {
+    powerHistory.currentActive = true;
+    powerHistory.currentT = t;
+    powerHistory.currentSum = 0.0;
+    powerHistory.currentCount = 0;
+    return;
+  }
+  if (powerHistory.currentT == t) return;
+
+  // finalize previous quarter
+  if (powerHistory.currentCount > 0) {
+    int idx = powerHistory.count % HISTORY_MAX_SAMPLES;
+    powerHistory.samples[idx].t = powerHistory.currentT;
+    powerHistory.samples[idx].v = (float)(powerHistory.currentSum / (double)powerHistory.currentCount);
+    powerHistory.samples[idx].used = true;
+    powerHistory.count++;
+  }
+
+  // reset current quarter (gaps are left empty, same as frontend alignment)
+  powerHistory.currentT = t;
+  powerHistory.currentSum = 0.0;
+  powerHistory.currentCount = 0;
+}
+
+void historyEnergyEnsureQuarter(unsigned long t) {
+  if (t == 0) return;
+  if (!energyHistory.currentActive) {
+    energyHistory.currentActive = true;
+    energyHistory.currentT = t;
+    for (int i = 0; i < HISTORY_ENERGY_KEY_COUNT; i++) energyHistory.currentDelta[i] = 0;
+    return;
+  }
+  if (energyHistory.currentT == t) return;
+
+  int idx = energyHistory.count % HISTORY_MAX_SAMPLES;
+  energyHistory.samples[idx].t = energyHistory.currentT;
+  energyHistory.samples[idx].used = true;
+  for (int i = 0; i < HISTORY_ENERGY_KEY_COUNT; i++) {
+    energyHistory.samples[idx].delta[i] = energyHistory.currentDelta[i];
+  }
+  energyHistory.count++;
+
+  energyHistory.currentT = t;
+  for (int i = 0; i < HISTORY_ENERGY_KEY_COUNT; i++) energyHistory.currentDelta[i] = 0;
+}
+
+void historyRecordPower(float watts) {
+  unsigned long t = historyCurrentQuarterStart();
+  if (t == 0) return; // NTP not ready
+  historyPowerEnsureQuarter(t);
+  powerHistory.currentSum += watts;
+  powerHistory.currentCount++;
+}
+
+void historyRecordEnergyCounter(const String &key, long totalWh) {
+  int k = historyEnergyKeyIndex(key);
+  if (k < 0) return;
+
+  unsigned long t = historyCurrentQuarterStart();
+  if (t == 0) {
+    // keep last total so first valid quarter can compute delta after NTP sync
+    if (energyHistory.hasLastTotal[k] && totalWh >= energyHistory.lastTotals[k]) {
+      // no-op: can't place delta without a valid quarter timestamp
+    }
+    energyHistory.lastTotals[k] = totalWh;
+    energyHistory.hasLastTotal[k] = true;
+    return;
+  }
+
+  historyEnergyEnsureQuarter(t);
+
+  if (energyHistory.hasLastTotal[k]) {
+    long prev = energyHistory.lastTotals[k];
+    if (totalWh >= prev) {
+      energyHistory.currentDelta[k] += (totalWh - prev);
+    }
+    // if counter reset/rollback (totalWh < prev), ignore delta but resync baseline
+  }
+  energyHistory.lastTotals[k] = totalWh;
+  energyHistory.hasLastTotal[k] = true;
+}
+
+void historyRecordTeleinfoValue(const String &key, const String &value) {
+  if (key == "PAPP") {
+    historyRecordPower(value.toFloat());
+    return;
+  }
+  if (historyEnergyKeyIndex(key) >= 0) {
+    // teleinfo counters are integer Wh values
+    historyRecordEnergyCounter(key, atol(value.c_str()));
+  }
+}
+
+void json_history(JsonObject root) {
+  root["quarterSec"] = HISTORY_QUARTER_SEC;
+  root["max"] = HISTORY_MAX_SAMPLES;
+  root["now"] = getTime();
+
+  // Power
+  JsonObject power = root.createNestedObject("power");
+  JsonArray pSamples = power.createNestedArray("samples");
+  int pCount = powerHistory.count;
+  int pStart = (pCount > HISTORY_MAX_SAMPLES) ? (pCount - HISTORY_MAX_SAMPLES) : 0;
+  for (int i = pStart; i < pCount; i++) {
+    int idx = i % HISTORY_MAX_SAMPLES;
+    if (!powerHistory.samples[idx].used) continue;
+    JsonObject sObj = pSamples.createNestedObject();
+    sObj["t"] = powerHistory.samples[idx].t;
+    sObj["v"] = powerHistory.samples[idx].v;
+  }
+  if (powerHistory.currentActive) {
+    JsonObject current = power.createNestedObject("current");
+    current["t"] = powerHistory.currentT;
+    current["sum"] = powerHistory.currentSum;
+    current["count"] = powerHistory.currentCount;
+  }
+
+  // Energy
+  JsonObject energy = root.createNestedObject("energy");
+  JsonArray keys = energy.createNestedArray("keys");
+  for (int k = 0; k < HISTORY_ENERGY_KEY_COUNT; k++) keys.add(HISTORY_ENERGY_KEYS[k]);
+
+  JsonArray eSamples = energy.createNestedArray("samples");
+  int eCount = energyHistory.count;
+  int eStart = (eCount > HISTORY_MAX_SAMPLES) ? (eCount - HISTORY_MAX_SAMPLES) : 0;
+  for (int i = eStart; i < eCount; i++) {
+    int idx = i % HISTORY_MAX_SAMPLES;
+    if (!energyHistory.samples[idx].used) continue;
+    JsonObject sObj = eSamples.createNestedObject();
+    sObj["t"] = energyHistory.samples[idx].t;
+    for (int k = 0; k < HISTORY_ENERGY_KEY_COUNT; k++) {
+      sObj[HISTORY_ENERGY_KEYS[k]] = energyHistory.samples[idx].delta[k];
+    }
+  }
+  if (energyHistory.currentActive) {
+    JsonObject current = energy.createNestedObject("current");
+    current["t"] = energyHistory.currentT;
+    JsonObject deltas = current.createNestedObject("deltas");
+    for (int k = 0; k < HISTORY_ENERGY_KEY_COUNT; k++) {
+      deltas[HISTORY_ENERGY_KEYS[k]] = energyHistory.currentDelta[k];
+    }
+  }
+
+  JsonObject lastTotals = energy.createNestedObject("lastTotals");
+  for (int k = 0; k < HISTORY_ENERGY_KEY_COUNT; k++) {
+    if (energyHistory.hasLastTotal[k]) {
+      lastTotals[HISTORY_ENERGY_KEYS[k]] = energyHistory.lastTotals[k];
+    }
+  }
+}
+
+String json_history_string() {
+  // 64 samples * (6 keys + t) for energy + power is modest; allow headroom.
+  DynamicJsonDocument doc(24576);
+  JsonObject root = doc.to<JsonObject>();
+  json_history(root);
+  String json;
+  serializeJson(doc, json);
+  return json;
+}
+
+void controller_history() {
+  String json = json_history_string();
+  server.send(200, "application/json", json);
 }
 
 // ===== TOOLS
@@ -653,6 +877,9 @@ void DataCallback(ValueList * me, uint8_t  flags) {
   Serial.print(me->name);
   Serial.print("=");
   Serial.println(me->value);
+
+  // Record history (RAM only) for power/energy graphs
+  historyRecordTeleinfoValue(String(me->name), String(me->value));
 
   websocket_broadcast_teleinfo(String(me->name), String(me->value));
 }
