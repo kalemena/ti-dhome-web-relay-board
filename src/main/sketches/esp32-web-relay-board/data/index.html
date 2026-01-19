@@ -9,8 +9,10 @@
 
       var ws;
       var firstTime = true;
+      var wsHost = location.hostname;
+      var wsPort = "81";
 
-      function ws_connect() {
+      function resolveBoardHost() {
         // Server address override for testing: serve the page from anywhere and point it
         // at a specific board, e.g. index.html?host=192.168.1.40 or ?host=192.168.1.40&port=8082
         // The choice is kept in localStorage; clear it with localStorage.removeItem('wsHost').
@@ -19,13 +21,19 @@
           localStorage.setItem("wsHost", params.get("host"));
           localStorage.setItem("wsPort", params.get("port") || "81");
         }
-        var wsHost = params.get("host") || localStorage.getItem("wsHost") || location.hostname;
-        var wsPort = params.get("port") || localStorage.getItem("wsPort") || "81";
+        wsHost = params.get("host") || localStorage.getItem("wsHost") || location.hostname;
+        wsPort = params.get("port") || localStorage.getItem("wsPort") || "81";
+      }
+
+      function ws_connect() {
+        resolveBoardHost();
         console.log('WS connect: ws://' + wsHost + ':' + wsPort);
         ws = new WebSocket('ws://' + wsHost + ':' + wsPort, ['arduino']);
 
         ws.onopen = function () {
           console.log('Connected');
+          // Resync from backend history on (re)connect; backend is source of truth.
+          loadHistory();
           //ws.send('Connect ' + new Date());
           //ws.send('/status');
         };
@@ -94,40 +102,44 @@
       }
 
       // ===== Power graph: mean PAPP per 15 min quarter, 16h max (64 samples)
+      // History is computed/stored by backend (RAM). Frontend renders backend state.
       var POWER_QUARTER_MS = 15 * 60 * 1000;
       var POWER_MAX_SAMPLES = 64; // 16h / 15min
       var powerSamples = [];    // [{t: quarterStartMs, v: meanWatts}], oldest first
       var powerCurrent = null;  // {t: quarterStartMs, sum, count} running quarter
 
-      function powerLoad() {
-        try {
-          var saved = JSON.parse(localStorage.getItem("powerGraph"));
-          if (saved && saved.length) powerSamples = saved.slice(-POWER_MAX_SAMPLES);
-        } catch (e) {}
+      function historyBaseUrl() {
+        // Page may be served elsewhere; backend HTTP is on port 80 on the board host.
+        var host = (typeof wsHost !== 'undefined' && wsHost) ? wsHost : location.hostname;
+        var proto = (location.protocol === 'https:') ? 'https:' : 'http:';
+        return proto + '//' + host;
       }
 
-      function powerSave() {
-        try {
-          localStorage.setItem("powerGraph", JSON.stringify(powerSamples.slice(-POWER_MAX_SAMPLES)));
-        } catch (e) {}
+      var historyRefreshTimer = null;
+      function scheduleHistoryRefresh(delayMs) {
+        if (historyRefreshTimer) return;
+        historyRefreshTimer = setTimeout(function () {
+          historyRefreshTimer = null;
+          loadHistory();
+        }, delayMs || 5000);
       }
 
       function powerAdd(watts) {
+        // Live preview for responsiveness; backend history is source of truth and resynced.
         var t = Math.floor(Date.now() / POWER_QUARTER_MS) * POWER_QUARTER_MS;
         if (!powerCurrent || powerCurrent.t !== t) {
-          // quarter changed: store its mean, rotate to the next one
           if (powerCurrent && powerCurrent.count > 0) {
             powerSamples.push({ t: powerCurrent.t, v: powerCurrent.sum / powerCurrent.count });
             if (powerSamples.length > POWER_MAX_SAMPLES) {
               powerSamples = powerSamples.slice(-POWER_MAX_SAMPLES);
             }
-            powerSave();
           }
           powerCurrent = { t: t, sum: 0, count: 0 };
         }
-        powerCurrent.sum += watts;
+        powerCurrent.sum += Number(watts);
         powerCurrent.count++;
         powerDraw();
+        scheduleHistoryRefresh(5000);
       }
 
       function powerNiceCeil(v) {
@@ -200,6 +212,7 @@
       }
 
       // ===== Energy graph: BBR counter deltas per 15 min quarter, 16h max (64 samples)
+      // History is computed/stored by backend (RAM). Frontend renders backend state.
       var ENERGY_QUARTER_MS = 15 * 60 * 1000;
       var ENERGY_MAX_SAMPLES = 64;
       var ENERGY_KEYS = ["BBRHPJB", "BBRHCJB", "BBRHPJW", "BBRHCJW", "BBRHPJR", "BBRHCJR"];
@@ -215,26 +228,8 @@
       var energyCurrent = null; // {t, last:{k:v}, delta:{k:v}}
       var energyLastTotals = null; // last seen absolute totals
 
-      function energyLoad() {
-        try {
-          var saved = JSON.parse(localStorage.getItem("energyGraph"));
-          if (saved && saved.samples) energySamples = (saved.samples || []).slice(-ENERGY_MAX_SAMPLES);
-          if (saved && saved.lastTotals) energyLastTotals = saved.lastTotals;
-          if (saved && saved.current) energyCurrent = saved.current;
-        } catch (e) {}
-      }
-
-      function energySave() {
-        try {
-          localStorage.setItem("energyGraph", JSON.stringify({
-            samples: energySamples.slice(-ENERGY_MAX_SAMPLES),
-            lastTotals: energyLastTotals,
-            current: energyCurrent
-          }));
-        } catch (e) {}
-      }
-
       function energyAdd(totals) {
+        // Live preview for responsiveness; backend history is source of truth and resynced.
         var t = Math.floor(Date.now() / ENERGY_QUARTER_MS) * ENERGY_QUARTER_MS;
         if (!energyCurrent || energyCurrent.t !== t) {
           if (energyCurrent) {
@@ -256,8 +251,8 @@
           energyCurrent.last[k] = v;
         });
         energyLastTotals = Object.assign({}, energyLastTotals || {}, totals);
-        energySave();
         energyDraw();
+        scheduleHistoryRefresh(5000);
       }
 
       function energyNiceCeil(v) {
@@ -341,10 +336,82 @@
         ctx.fillText("maintenant", w - padR, h - 4);
       }
 
-      powerLoad();
+      function applyHistoryPayload(h) {
+        if (!h || typeof h !== 'object') return;
+        // Backend is source of truth. If backend clock isn't ready (now==0), keep local preview.
+        if (!h.now) return;
+
+        if (h.power) {
+          var pSamples = Array.isArray(h.power.samples) ? h.power.samples : [];
+          powerSamples = pSamples.map(function (s) {
+            return { t: Number(s.t) * 1000, v: Number(s.v) };
+          }).filter(function (s) { return isFinite(s.t) && isFinite(s.v); });
+
+          if (h.power.current && h.power.current.t != null) {
+            powerCurrent = {
+              t: Number(h.power.current.t) * 1000,
+              sum: Number(h.power.current.sum || 0),
+              count: Number(h.power.current.count || 0)
+            };
+          } else {
+            powerCurrent = null;
+          }
+        }
+
+        if (h.energy) {
+          var eSamples = Array.isArray(h.energy.samples) ? h.energy.samples : [];
+          energySamples = eSamples.map(function (s) {
+            var out = { t: Number(s.t) * 1000 };
+            ENERGY_KEYS.forEach(function (k) { out[k] = Number(s[k] || 0); });
+            return out;
+          }).filter(function (s) { return isFinite(s.t); });
+
+          if (h.energy.lastTotals && typeof h.energy.lastTotals === 'object') {
+            energyLastTotals = {};
+            ENERGY_KEYS.forEach(function (k) {
+              if (h.energy.lastTotals[k] != null) energyLastTotals[k] = Number(h.energy.lastTotals[k]);
+            });
+          }
+
+          if (h.energy.current && h.energy.current.t != null) {
+            var deltas = h.energy.current.deltas || {};
+            energyCurrent = { t: Number(h.energy.current.t) * 1000, last: {}, delta: {} };
+            ENERGY_KEYS.forEach(function (k) {
+              energyCurrent.delta[k] = Number(deltas[k] || 0);
+              // seed last with backend lastTotals to avoid double-counting on next WS update
+              if (energyLastTotals && energyLastTotals[k] != null) energyCurrent.last[k] = Number(energyLastTotals[k]);
+            });
+          } else {
+            energyCurrent = null;
+          }
+        }
+
+        powerDraw();
+        energyDraw();
+      }
+
+      function loadHistory() {
+        resolveBoardHost();
+        var url = historyBaseUrl() + '/history';
+        return fetch(url, { cache: 'no-store' })
+          .then(function (r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+          })
+          .then(function (h) {
+            console.log('History loaded from backend', h);
+            applyHistoryPayload(h);
+          })
+          .catch(function (e) {
+            console.log('History load failed (backend unavailable?)', e);
+          });
+      }
+
       powerDraw();
-      energyLoad();
       energyDraw();
+      loadHistory();
+      // periodic resync keeps graph authoritative even if WS messages were missed
+      setInterval(loadHistory, 60 * 1000);
 
       ws_connect();
 

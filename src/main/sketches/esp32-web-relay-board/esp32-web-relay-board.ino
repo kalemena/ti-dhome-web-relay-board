@@ -436,6 +436,7 @@ String json_history_string() {
 
 void controller_history() {
   String json = json_history_string();
+  server.sendHeader("Access-Control-Allow-Origin", "*");
   server.send(200, "application/json", json);
 }
 
